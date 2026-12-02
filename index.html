@@ -8,6 +8,7 @@
 <style>
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Arial, sans-serif; background: #f3f3f3; color: #222; }
+.version-badge { position: fixed; top: 6px; left: 8px; z-index: 2000; font-size: 12px; color: #666; background: rgba(255,255,255,0.8); padding: 2px 7px; border-radius: 6px; }
 .container { max-width: 700px; margin: 30px auto; padding: 20px; }
 h1 { text-align: center; margin-bottom: 20px; }
 textarea { width: 100%; min-height: 220px; padding: 15px; border: 1px solid #ccc; border-radius: 10px; font-size: 16px; resize: vertical; font-family: Arial, sans-serif; }
@@ -32,7 +33,10 @@ button:disabled { opacity: 0.6; }
 .form-group input { width: 100%; padding: 11px; border: 1px solid #ccc; border-radius: 8px; font-size: 15px; }
 .save-product-btn { width: 100%; background: #111; color: white; }
 .cancel-edit-btn { width: 100%; margin-top: 8px; background: #ddd; display: none; }
-.product-list { margin-top: 25px; }
+.search-box { margin-top: 25px; }
+.search-box input { width: 100%; padding: 12px; border: 2px solid #111; border-radius: 8px; font-size: 16px; }
+.search-count { margin-top: 6px; font-size: 13px; color: #666; }
+.product-list { margin-top: 12px; }
 .product-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #f7f7f7; padding: 12px; border-radius: 9px; margin-bottom: 8px; }
 .product-info { flex: 1; min-width: 0; }
 .product-name { font-weight: bold; word-break: break-word; }
@@ -51,6 +55,8 @@ button:disabled { opacity: 0.6; }
 </head>
 
 <body>
+
+<div class="version-badge">v1.0</div>
 
 <div class="container">
     <h1>Վաճառքի հաշվարկ</h1>
@@ -91,6 +97,11 @@ Elfbar50 20000
 
         <button id="cancelEditButton" class="cancel-edit-btn" onclick="cancelEdit()">Չեղարկել փոփոխությունը</button>
 
+        <div class="search-box">
+            <input id="productSearch" type="search" placeholder="🔍 Փնտրել ապրանք (գրիր մի քանի տառ)..." autocomplete="off" oninput="renderProducts()">
+            <div id="searchCount" class="search-count"></div>
+        </div>
+
         <div id="productList" class="product-list"></div>
 
     </div>
@@ -111,50 +122,6 @@ const salesSupabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLIS
 
 
 /* =====================================================
-   ՀԻՆ ԱՊՐԱՆՔՆԵՐ
-===================================================== */
-
-const defaultProducts = [
-    { name: "pynepod", cost: 2100 },
-    { name: "odens", cost: 500 },
-    { name: "elfbar30", cost: 4700 },
-    { name: "ignite12", cost: 4000 },
-    { name: "waka38", cost: 5800 },
-    { name: "pyro", cost: 500 },
-    { name: "puffme", cost: 500 },
-    { name: "meloso", cost: 2900 },
-    { name: "hyppe", cost: 3000 },
-    { name: "dojo", cost: 3700 },
-    { name: "chilax", cost: 2700 },
-    { name: "waka20", cost: 4600 },
-    { name: "hqd", cost: 1300 },
-    { name: "lostangel", cost: 3200 },
-    { name: "ijoy", cost: 3100 },
-    { name: "solaris", cost: 2900 },
-    { name: "waka2500", cost: 1300 },
-    { name: "yooz", cost: 2300 },
-    { name: "puffme12", cost: 2400 },
-    { name: "toomoro", cost: 3000 },
-    { name: "elfbar40", cost: 4800 },
-    { name: "elfbar25", cost: 4200 },
-    { name: "maxfly", cost: 2600 },
-    { name: "ignite25", cost: 7500 },
-    { name: "sherbet", cost: 750 },
-    { name: "fumari", cost: 900 },
-    { name: "acux", cost: 350 },
-    { name: "pipich", cost: 600 },
-    { name: "udn", cost: 2600 },
-    { name: "solobar", cost: 1800 },
-    { name: "brusko", cost: 600 },
-    { name: "elfbar pod", cost: 2400 },
-    { name: "puffme16", cost: 2000 },
-    { name: "ignite35", cost: 7900 },
-    { name: "yooz qartrij", cost: 1400 },
-    { name: "fumo", cost: 700 }
-];
-
-
-/* =====================================================
    VARIABLES
 ===================================================== */
 
@@ -168,6 +135,11 @@ let editingId = null;
 
 function normalizeName(name) {
     return String(name).trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+// որոնման համար՝ առանց բացատների ("elf bar" գտնում է "elfbar30")
+function searchKey(name) {
+    return String(name).toLowerCase().replace(/\s+/g, "");
 }
 
 function parseMoney(value) {
@@ -190,6 +162,7 @@ function escapeHtml(value) {
 
 /* =====================================================
    ԲԵՌՆԵԼ ԱՊՐԱՆՔՆԵՐ
+   (այլևս չի ավելացնում ջնջված ապրանքները)
 ===================================================== */
 
 async function loadProducts() {
@@ -216,51 +189,6 @@ async function loadProducts() {
 
     products = response.data || [];
 
-    /* Բացակայող հին ապրանքները ավելացվում են */
-
-    const existingNames = new Set(
-        products.map(product => normalizeName(product.name))
-    );
-
-    const missingProducts = defaultProducts.filter(product => {
-        return !existingNames.has(normalizeName(product.name));
-    });
-
-    if (missingProducts.length > 0) {
-
-        const insertResponse = await salesSupabase
-            .from("products")
-            .insert(missingProducts);
-
-        if (insertResponse.error) {
-            console.error(insertResponse.error);
-            list.innerHTML = `
-                <div class="error">
-                    Չհաջողվեց ավելացնել բացակայող ապրանքները։<br><br>
-                    ${escapeHtml(insertResponse.error.message)}
-                </div>
-            `;
-            return;
-        }
-
-        const reloadResponse = await salesSupabase
-            .from("products")
-            .select("*")
-            .order("id", { ascending: true });
-
-        if (reloadResponse.error) {
-            console.error(reloadResponse.error);
-            list.innerHTML = `
-                <div class="error">
-                    Չհաջողվեց թարմացնել ապրանքների ցանկը։
-                </div>
-            `;
-            return;
-        }
-
-        products = reloadResponse.data || [];
-    }
-
     renderProducts();
 }
 
@@ -276,6 +204,7 @@ function openProducts() {
 
 function closeProducts() {
     document.getElementById("productsModal").style.display = "none";
+    document.getElementById("productSearch").value = "";
     cancelEdit();
 }
 
@@ -320,12 +249,14 @@ async function saveProduct() {
     if (editingId === null) {
         response = await salesSupabase
             .from("products")
-            .insert({ name: name, cost: cost });
+            .insert({ name: name, cost: cost })
+            .select();
     } else {
         response = await salesSupabase
             .from("products")
             .update({ name: name, cost: cost })
-            .eq("id", editingId);
+            .eq("id", editingId)
+            .select();
     }
 
     saveButton.disabled = false;
@@ -333,6 +264,12 @@ async function saveProduct() {
     if (response.error) {
         console.error(response.error);
         alert("Չհաջողվեց պահպանել ապրանքը։\n\n" + response.error.message);
+        return;
+    }
+
+    // Supabase RLS-ը կարող է լուռ արգելել փոփոխությունը
+    if (!response.data || response.data.length === 0) {
+        alert("Փոփոխությունը չպահպանվեց։ Supabase-ում պետք է ավելացնել UPDATE/INSERT policy (RLS)։");
         return;
     }
 
@@ -353,14 +290,18 @@ function editProduct(id) {
         return;
     }
 
-    document.getElementById("productName").value = product.name;
+    const nameInput = document.getElementById("productName");
+
+    nameInput.value = product.name;
     document.getElementById("productCost").value = product.cost;
 
     editingId = id;
 
     document.getElementById("saveProductButton").textContent = "Պահպանել փոփոխությունը";
     document.getElementById("cancelEditButton").style.display = "block";
-    document.getElementById("productName").focus();
+
+    nameInput.scrollIntoView({ behavior: "smooth", block: "center" });
+    nameInput.focus();
 }
 
 
@@ -401,11 +342,18 @@ async function deleteProduct(id) {
     const response = await salesSupabase
         .from("products")
         .delete()
-        .eq("id", id);
+        .eq("id", id)
+        .select();
 
     if (response.error) {
         console.error(response.error);
         alert("Չհաջողվեց ջնջել ապրանքը։\n\n" + response.error.message);
+        return;
+    }
+
+    // եթե ոչինչ չի ջնջվել՝ Supabase-ում DELETE policy (RLS) չկա
+    if (!response.data || response.data.length === 0) {
+        alert("Ապրանքը չջնջվեց։ Supabase-ում պետք է ավելացնել DELETE policy (RLS)։");
         return;
     }
 
@@ -418,21 +366,37 @@ async function deleteProduct(id) {
 
 
 /* =====================================================
-   ՑՈՒՑԱԿ
+   ՑՈՒՑԱԿ (փնտրումով)
 ===================================================== */
 
 function renderProducts() {
 
     const list = document.getElementById("productList");
+    const countBox = document.getElementById("searchCount");
+    const query = searchKey(document.getElementById("productSearch").value);
 
     if (!products.length) {
         list.innerHTML = `<div class="loading">Ապրանքներ չկան։</div>`;
+        countBox.textContent = "";
+        return;
+    }
+
+    const filtered = query
+        ? products.filter(product => searchKey(product.name).includes(query))
+        : products;
+
+    countBox.textContent = query
+        ? `Գտնվեց՝ ${filtered.length} / ${products.length}`
+        : `Ընդհանուր՝ ${products.length}`;
+
+    if (!filtered.length) {
+        list.innerHTML = `<div class="loading">Ոչինչ չգտնվեց։</div>`;
         return;
     }
 
     list.innerHTML = "";
 
-    products.forEach(product => {
+    filtered.forEach(product => {
 
         const item = document.createElement("div");
         item.className = "product-item";
